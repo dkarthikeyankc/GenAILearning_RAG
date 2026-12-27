@@ -12,7 +12,7 @@ Full-time employees get 38 days of paid leave in total per year: 20 days of annu
 
 ## Annual leave
 
-Full-time employees get 20 days of paid annual leave per year. It is added to your balance at the end of each month, at 1.67 days per month. Employees who join during the year get a share based on their joining date.
+Full-time employees get a total of 20 days of paid annual leave per year. It is added to your balance at the end of each month, at 1.67 days per month. Employees who join during the year get a share based on their joining date.
 
 ## Carry forward and encashment
 
@@ -20,11 +20,11 @@ You can carry forward up to 8 unused annual leave days into the next year. Carri
 
 ## Sick leave
 
-Employees get 12 days of paid sick leave per year. Tell your manager before 10 a.m. on the first day you are ill. A medical certificate is required if you are away for more than 2 working days in a row. Unused sick leave does not carry forward.
+Employees get a total of 12 days of paid sick leave per year. Tell your manager before 10 a.m. on the first day you are ill. A medical certificate is required if you are away for more than 2 working days in a row. Unused sick leave does not carry forward.
 
 ## Casual leave
 
-Employees get 6 days of paid casual leave per year for urgent personal matters. You can take at most 2 casual days in a row. Casual leave cannot be combined with annual leave.
+Employees get a total of 6 days of paid casual leave per year for urgent personal matters. You can take at most 2 casual days in a row. Casual leave cannot be combined with annual leave.
 
 ## Maternity leave
 

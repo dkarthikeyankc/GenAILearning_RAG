@@ -49,6 +49,7 @@ You can also add more `.md` files to `docs/`. Each topic needs a heading that st
 
 ## How the search avoids irrelevant results
 
+- **It says when the policy doesn't cover a topic.** In "How many leaves will I get for marriage?", the word "leaves" matches many sections, but "marriage" is nowhere in the policy. Words the policy never uses lower the score, so the program says it isn't covered instead of quoting an unrelated section. See `TfidfEmbedder.embed()`.
 - **Weak matches are dropped.** There is always a "top 3", even when only one section is relevant. See `MIN_SCORE` and `MIN_SHARE_OF_BEST`.
 - **Word forms are matched**, such as "cancel" and "cancelling". See `stem()`.
 - **Common synonyms are listed**, such as "vacation" for annual leave. See `SYNONYMS`.
@@ -56,9 +57,9 @@ You can also add more `.md` files to `docs/`. Each topic needs a heading that st
 
 ## Things to try
 
-1. **See retrieval fail.** Ask `"My grandmother passed away"`. The word "passed" is not in `SYNONYMS`, and "away" appears under sick leave, so you get the wrong section. Add `"passed": "bereavement"` and ask again. Neural embedding models match by meaning and need no such list.
+1. **See retrieval fail.** Ask `"My grandmother passed away"`. The policy covers this under bereavement leave, but it uses neither "grandmother" nor "passed", so the program wrongly says it isn't covered. Add `"passed": "bereavement"` to `SYNONYMS` and ask `"My grandmother has passed"`.
 2. **See why weak matches matter.** Set `MIN_SCORE` and `MIN_SHARE_OF_BEST` to 0 and ask `"How many sick days do I get?"` with `--show-prompt`.
-3. **Ask something the policy doesn't cover.** `"What is the dress code?"` finds nothing. `"What is the salary for engineers?"` finds unpaid leave, because that section mentions salary. With Claude, the system prompt tells it to say when the sections don't contain the answer.
+3. **Add a missing topic.** Ask `"How many leaves will I get for marriage?"`. Then add a `## Marriage leave` section to the policy and ask again.
 
 ## What a real system changes
 

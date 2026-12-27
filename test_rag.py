@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from rag import build_prompt, build_store, chunk_document
+from rag import build_prompt, build_store, chunk_document, not_covered
 
 
 class RagTest(unittest.TestCase):
@@ -25,6 +25,8 @@ class RagTest(unittest.TestCase):
             "My father died, how many days can I take?": "Bereavement leave\n",
             "Can I cancel my leave?": "Cancelling leave\n",
             "How many sick days do I get?": "12 days",
+            "What is my sick total leave available?": "Sick leave\n",
+            "I become a father do i get the maternity leave?": "Paternity leave\n",
             "Do I need a medical certificate?": "more than 2 working days",
             "Can I carry forward unused leave?": "up to 8",
             "How long is maternity leave?": "26 weeks",
@@ -53,8 +55,21 @@ class RagTest(unittest.TestCase):
         results = self.store.search("How many sick days do I get?")
         self.assertEqual([c.source for _, c in results], ["hr_leave_policy.md > Sick leave"])
 
-    def test_unknown_words_retrieve_nothing(self):
-        self.assertEqual(self.store.search("quantum physics"), [])
+    def test_topics_outside_the_policy_are_not_answered(self):
+        for question in (
+            "How many leaves i will get for marriage?",
+            "Is there any study leave for exams?",
+            "Do I get leave on my birthday?",
+            "How many days of sabbatical can I take?",
+            "What is the salary for engineers?",
+            "What is the dress code?",
+        ):
+            with self.subTest(question):
+                self.assertEqual(self.store.search(question), [])
+
+    def test_unknown_words_are_named(self):
+        reply = not_covered(self.store, "How many leaves i will get for marriage?")
+        self.assertIn("It never mentions: marriage.", reply)
 
     def test_prompt_contains_section_source_and_question(self):
         question = "How many sick days do I get?"

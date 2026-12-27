@@ -70,10 +70,11 @@ def chunk_document(source: str, text: str) -> list[Chunk]:
 
 # --------------------------------------------------------------- 3. EMBED
 STOP_WORDS = set(
-    "a about am an and any are as at be been by can could did do does for from "
-    "get give given had has have how i if in is it its long many me much must "
-    "my of on or our per should so tell that the their them there they this to "
-    "us was we were what when where which who will with would you your".split()
+    "a about am an and any are as at be become been by can could did do does for "
+    "from get give given had happen happens has have having how i if in is it its "
+    "long many me much must my of on or our per should so tell that the their "
+    "them there they this to today us want was we were what when where which who "
+    "will with would you your".split()
 )
 
 # Words employees use, and the word the policy uses for the same thing.
@@ -92,6 +93,7 @@ SYNONYMS = {
     "mother": "maternity",
     "father": "paternity",
     "dad": "paternity",
+    "wife": "paternity",
     "overall": "total",
     "entitlement": "total",
     "encash": "encashment",
@@ -132,12 +134,26 @@ class TfidfEmbedder:
         counts = Counter(word for text in texts for word in set(tokenize(text)))
         self.vocabulary = sorted(counts)
         self.idf = {w: math.log(len(texts) / counts[w]) + 1 for w in counts}
+        # A word that is in no chunk is as rare as can be.
+        self.unknown_idf = math.log(len(texts)) + 1
+
+    def unknown_words(self, text: str) -> list[str]:
+        """The words of the text that are not in any chunk."""
+        words = re.findall(r"[a-z0-9]+", text.lower())
+        return [w for w in words if any(t not in self.idf for t in tokenize(w))]
 
     def embed(self, text: str) -> list[float]:
         term_counts = Counter(tokenize(text))
         vector = [term_counts[w] * self.idf[w] for w in self.vocabulary]
         # Scale to length 1, so that long texts do not win just by being long.
-        length = math.sqrt(sum(x * x for x in vector))
+        # Unknown words count towards the length. That lowers every score for a
+        # question like "Do I get marriage leave?": "leave" matches, but the
+        # word that matters, "marriage", is nowhere in the documents.
+        unknown = [n for w, n in term_counts.items() if w not in self.idf]
+        length = math.sqrt(
+            sum(x * x for x in vector)
+            + sum((n * self.unknown_idf) ** 2 for n in unknown)
+        )
         return [x / length for x in vector] if length else vector
 
 
@@ -147,7 +163,7 @@ def similarity(a: list[float], b: list[float]) -> float:
 
 
 # ------------------------------------------------------------ 4. RETRIEVE
-MIN_SCORE = 0.15  # below this, a match is probably a coincidence
+MIN_SCORE = 0.2  # below this, a match is probably a coincidence
 MIN_SHARE_OF_BEST = 0.5  # keep sections at least half as good as the best one
 
 
@@ -225,7 +241,11 @@ def build_store(folder: Path = DOCS_DIR) -> VectorStore:
     return VectorStore(chunks)
 
 
-NOT_FOUND = "I found nothing about this in the leave policy. Please ask HR."
+def not_covered(store: VectorStore, question: str) -> str:
+    """Better to say "I don't know" than to quote an unrelated section."""
+    unknown = store.embedder.unknown_words(question)
+    hint = f" It never mentions: {', '.join(unknown)}." if unknown else ""
+    return f"The leave policy doesn't seem to cover this.{hint} Please ask HR."
 
 
 def answer_from_policy(results: list[tuple[float, Chunk]]) -> str:
@@ -233,13 +253,13 @@ def answer_from_policy(results: list[tuple[float, Chunk]]) -> str:
     _, best = results[0]
     others = [chunk.source for _, chunk in results[1:]]
     see_also = f"\n\nSee also: {', '.join(others)}" if others else ""
-    return f"{best.text}\n\nSource: {best.source}{see_also}"
+    return f"{best.text}\n\nQuoted from: {best.source}{see_also}"
 
 
 def answer(store: VectorStore, question: str, args: argparse.Namespace) -> str:
     results = store.search(question, args.top_k)
     if not results:
-        return NOT_FOUND
+        return not_covered(store, question)
 
     prompt = build_prompt(question, results)
     if args.show_prompt:
