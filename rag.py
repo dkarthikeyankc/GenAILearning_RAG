@@ -25,6 +25,7 @@ docs/, the next answer uses the new text.
 """
 
 import argparse
+import csv
 import math
 import re
 from collections import Counter
@@ -32,6 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 DOCS_DIR = Path(__file__).parent / "docs"
+LEAVE_USED_FILE = Path(__file__).parent / "leave_used.csv"
 MODEL = "claude-opus-5-6"
 
 
@@ -89,6 +91,9 @@ SYNONYMS = {
     "died": "bereavement",
     "death": "bereavement",
     "funeral": "bereavement",
+    "passed": "bereavement",
+    "pending": "balance",
+    "remaining": "balance",
     "pregnant": "maternity",
     "mother": "maternity",
     "father": "paternity",
@@ -125,8 +130,9 @@ class TfidfEmbedder:
     and rare across all chunks (IDF, inverse document frequency).
 
     TF-IDF only matches words, not meaning: without the SYNONYMS list above it
-    would not know that "vacation" is annual leave. Real systems use a neural embedding model, which does. To
-    upgrade, write another class with the same embed() method.
+    would not know that "vacation" is annual leave. Real systems often use a
+    neural embedding model, which learns such links. To try one, write another
+    class with the same methods.
     """
 
     def __init__(self, texts: list[str]):
@@ -241,11 +247,73 @@ def build_store(folder: Path = DOCS_DIR) -> VectorStore:
     return VectorStore(chunks)
 
 
+def heading(chunk: Chunk) -> str:
+    return chunk.text.splitlines()[0]
+
+
+def pending_leave(store: VectorStore) -> dict[str, tuple[float, int]]:
+    """Return {leave type: (days pending, days per year)}.
+
+    Days per year come from the policy ("a total of 6 days"), and days used
+    from leave_used.csv. This is a plain calculation: don't leave arithmetic or
+    personal records to the search or to the model.
+    """
+    if not LEAVE_USED_FILE.exists():
+        return {}
+    with LEAVE_USED_FILE.open(encoding="utf-8-sig", newline="") as file:
+        used = {r["leave_type"]: float(r["days_used"]) for r in csv.DictReader(file)}
+    pending = {}
+    for chunk in store.chunks:
+        name = heading(chunk)
+        match = re.search(r"total of (\d+) days", chunk.text)
+        if match and name in used:
+            pending[name] = (max(int(match[1]) - used[name], 0), int(match[1]))
+    return pending
+
+
+def describe_balance(store: VectorStore, section: str) -> str:
+    """Say how many days are pending, if the section is about such a leave."""
+    pending = pending_leave(store)
+    if section != "Total leave per year":  # that section covers all the types
+        pending = {name: days for name, days in pending.items() if name == section}
+    lines = [
+        f"{name}: {left:g} of {total} days pending"
+        for name, (left, total) in pending.items()
+    ]
+    return "\n\nYour balance:\n" + "\n".join(lines) if lines else ""
+
+
 def not_covered(store: VectorStore, question: str) -> str:
-    """Better to say "I don't know" than to quote an unrelated section."""
-    unknown = store.embedder.unknown_words(question)
-    hint = f" It never mentions: {', '.join(unknown)}." if unknown else ""
-    return f"The leave policy doesn't seem to cover this.{hint} Please ask HR."
+    """Better to say so than to quote an unrelated section."""
+    unknown = ", ".join(store.embedder.unknown_words(question))
+    asks_for_leave = {stem("leave"), stem("off")} & set(tokenize(question))
+    if not asks_for_leave:
+        hint = f" It never mentions: {unknown}." if unknown else ""
+        return f"The leave policy doesn't seem to cover this.{hint} Please ask HR."
+
+    # The policy says: with no category for your reason, use casual leave.
+    reason = f" for: {unknown}" if unknown else ""
+    sections = {heading(chunk): chunk.text for chunk in store.chunks}
+    # Category headings are two words, such as "Sick leave".
+    categories = [h for h in sections if re.fullmatch(r"\w+ leave", h)]
+    reply = f"There is no such leave category in the policy{reason}."
+    pending = pending_leave(store).get("Casual leave")
+    if pending is None:
+        reply += (
+            "\nYou can take it from your casual leave. "
+            "I have no record of your balance."
+        )
+    elif pending[0] > 0:
+        reply += (
+            "\nYou can take it from your casual leave: "
+            f"{pending[0]:g} of {pending[1]} days pending."
+        )
+    else:
+        reply += "\nYou have no casual leave pending to use instead. Please ask HR."
+    return (
+        f"{reply}\n\n{sections.get('Casual leave', '')}"
+        f"\n\nCategories in the policy: {', '.join(categories)}"
+    )
 
 
 def answer_from_policy(results: list[tuple[float, Chunk]]) -> str:
@@ -261,6 +329,7 @@ def answer(store: VectorStore, question: str, args: argparse.Namespace) -> str:
     if not results:
         return not_covered(store, question)
 
+    balance = describe_balance(store, heading(results[0][1]))
     prompt = build_prompt(question, results)
     if args.show_prompt:
         print(f"\n--- Retrieved {len(results)} of {len(store.chunks)} sections ---")
@@ -270,12 +339,12 @@ def answer(store: VectorStore, question: str, args: argparse.Namespace) -> str:
 
     if not args.no_llm:
         try:
-            return generate(prompt)
+            return generate(prompt) + balance
         except Exception as error:  # not installed, not signed in, offline, ...
             print(f"\n(Claude is not available: {error})")
             print("(Showing the policy text instead. The README has the setup.)")
             args.no_llm = True  # don't try again for the next question
-    return answer_from_policy(results)
+    return answer_from_policy(results) + balance
 
 
 def main() -> None:

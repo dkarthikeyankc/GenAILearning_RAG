@@ -41,6 +41,12 @@ If Claude can't be reached, the program says why and quotes the policy instead.
 
 Run the tests with `python -m unittest`.
 
+## Leave categories and pending days
+
+If you ask for leave for a reason the policy has no category for, such as marriage, the program says so. It then offers casual leave, because the policy allows that, and shows how many casual days you have pending.
+
+Pending days are the yearly days in the policy minus the days used in [`leave_used.csv`](leave_used.csv). The numbers in that file are samples, so put in your own. The program finds the yearly days by the words "a total of 6 days", so keep that wording when you edit the policy. Annual leave is added month by month, so its pending number is for the whole year.
+
 ## Change the policy
 
 Edit `docs/hr_leave_policy.md` and ask again. The file is read on every run, so the next answer uses your new text. For example, change the carry forward limit from 8 days to 10 and ask `"Can I carry forward unused leave?"`. If you change the number of annual, sick or casual days, or of public holidays, update "Total leave per year" too.
@@ -49,7 +55,7 @@ You can also add more `.md` files to `docs/`. Each topic needs a heading that st
 
 ## How the search avoids irrelevant results
 
-- **It says when the policy doesn't cover a topic.** In "How many leaves will I get for marriage?", the word "leaves" matches many sections, but "marriage" is nowhere in the policy. Words the policy never uses lower the score, so the program says it isn't covered instead of quoting an unrelated section. See `TfidfEmbedder.embed()`.
+- **It says when the policy doesn't cover a topic.** In "How many leaves will I get for marriage?", the word "leaves" matches many sections, but "marriage" is nowhere in the policy. Words the policy never uses lower the score, so the program says there is no such category instead of quoting an unrelated section. See `TfidfEmbedder.embed()`.
 - **Weak matches are dropped.** There is always a "top 3", even when only one section is relevant. See `MIN_SCORE` and `MIN_SHARE_OF_BEST`.
 - **Word forms are matched**, such as "cancel" and "cancelling". See `stem()`.
 - **Common synonyms are listed**, such as "vacation" for annual leave. See `SYNONYMS`.
@@ -57,7 +63,7 @@ You can also add more `.md` files to `docs/`. Each topic needs a heading that st
 
 ## Things to try
 
-1. **See retrieval fail.** Ask `"My grandmother passed away"`. The policy covers this under bereavement leave, but it uses neither "grandmother" nor "passed", so the program wrongly says it isn't covered. Add `"passed": "bereavement"` to `SYNONYMS` and ask `"My grandmother has passed"`.
+1. **See retrieval fail.** Ask `"I had an accident, can I take leave?"`. Sick leave would fit, but the policy never uses the word "accident", so the program wrongly says there is no such category. Add `"accident": "sick"` to `SYNONYMS` and ask again.
 2. **See why weak matches matter.** Set `MIN_SCORE` and `MIN_SHARE_OF_BEST` to 0 and ask `"How many sick days do I get?"` with `--show-prompt`.
 3. **Add a missing topic.** Ask `"How many leaves will I get for marriage?"`. Then add a `## Marriage leave` section to the policy and ask again.
 

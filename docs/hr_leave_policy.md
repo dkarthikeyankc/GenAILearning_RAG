@@ -24,7 +24,7 @@ Employees get a total of 12 days of paid sick leave per year. Tell your manager 
 
 ## Casual leave
 
-Employees get a total of 6 days of paid casual leave per year for urgent personal matters. You can take at most 2 casual days in a row. Casual leave cannot be combined with annual leave.
+Employees get a total of 6 days of paid casual leave per year for urgent personal matters. You can take at most 2 casual days in a row. Casual leave cannot be combined with annual leave. If this policy has no leave category for your reason, you can use casual leave.
 
 ## Maternity leave
 
@@ -54,9 +54,9 @@ When your paid leave is used up, you can request up to 30 days of unpaid leave p
 
 Submit your request in the HR portal. Apply at least 5 working days ahead for up to 3 days of annual leave, and at least 15 working days ahead for longer periods. Your manager must approve or reject the request within 3 working days. If they do not reply, contact HR.
 
-## Cancelling leave
+## How to cancel leave
 
-You can cancel approved leave in the HR portal at any time before it starts, and the days return to your balance. After it has started, ask your manager to cancel the remaining days.
+You can cancel approved leave in the HR portal at any time before it starts, and you get the days back. After it has started, ask your manager to cancel the remaining days.
 
 ## Absence without approval
 

@@ -3,7 +3,9 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+import rag
 from rag import build_prompt, build_store, chunk_document, not_covered
 
 
@@ -23,7 +25,7 @@ class RagTest(unittest.TestCase):
             "How many days of annual leave do I get?": "Annual leave\n",
             "How much vacation do I get?": "Annual leave\n",
             "My father died, how many days can I take?": "Bereavement leave\n",
-            "Can I cancel my leave?": "Cancelling leave\n",
+            "Can I cancel my leave?": "How to cancel leave\n",
             "How many sick days do I get?": "12 days",
             "What is my sick total leave available?": "Sick leave\n",
             "I become a father do i get the maternity leave?": "Paternity leave\n",
@@ -67,9 +69,29 @@ class RagTest(unittest.TestCase):
             with self.subTest(question):
                 self.assertEqual(self.store.search(question), [])
 
-    def test_unknown_words_are_named(self):
-        reply = not_covered(self.store, "How many leaves i will get for marriage?")
-        self.assertIn("It never mentions: marriage.", reply)
+    def reply_with_leave_used(self, question, casual_days_used):
+        """Answer with a temporary leave_used.csv instead of the real one."""
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "leave_used.csv"
+            file.write_text(f"leave_type,days_used\nCasual leave,{casual_days_used}\n")
+            with patch.object(rag, "LEAVE_USED_FILE", file):
+                return not_covered(self.store, question)
+
+    def test_missing_category_offers_pending_casual_leave(self):
+        question = "How many leaves i will get for marriage?"
+        reply = self.reply_with_leave_used(question, 2)
+        self.assertIn("no such leave category in the policy for: marriage.", reply)
+        self.assertIn("casual leave: 4 of 6 days pending", reply)
+        self.assertIn("5.5 of 6", self.reply_with_leave_used(question, 0.5))
+
+    def test_used_up_casual_leave_is_not_offered(self):
+        reply = self.reply_with_leave_used("Is there any study leave for exams?", 6)
+        self.assertIn("no casual leave pending", reply)
+
+    def test_other_topics_do_not_offer_casual_leave(self):
+        reply = not_covered(self.store, "What is the dress code?")
+        self.assertIn("It never mentions: dress, code.", reply)
+        self.assertNotIn("casual", reply)
 
     def test_prompt_contains_section_source_and_question(self):
         question = "How many sick days do I get?"
