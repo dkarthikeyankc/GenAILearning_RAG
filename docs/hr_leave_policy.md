@@ -8,7 +8,7 @@ This policy applies to all full-time employees of Example Company. Part-time emp
 
 ## Total leave per year
 
-Full-time employees get 38 days of paid leave in total per year: 20 days of annual leave, 12 days of sick leave and 6 days of casual leave. The 10 public holidays are extra. The HR portal shows your own balance, which is how many days you still have available.
+Full-time employees get 38 days of paid leave in total per year: 20 days of annual leave, 12 days of sick leave and 6 days of casual leave. Public holidays are not part of these 38 days. The HR portal shows your own balance, which is how many days you still have available.
 
 ## Annual leave
 

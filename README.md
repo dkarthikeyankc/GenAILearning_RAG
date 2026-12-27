@@ -13,33 +13,47 @@ flowchart LR
     S --> R --> A[5. Augment the prompt] --> G[6. Generate the answer]
 ```
 
-## Run it
+## Run it with a free LLM on your computer
 
-You need Python 3.10 or later. Start it, then type your questions. This also works with the Run button of your editor.
+You need Python 3.10 or later. [Ollama](https://ollama.com) runs an LLM on your own computer, with no account, no API key and no cost per question.
 
-```bash
-python rag.py --no-llm
-```
+1. Install Ollama from <https://ollama.com/download>. On Windows it then runs in the background.
+2. Open a new terminal and download the model, about 3 GB:
 
-You can also ask one question directly:
+   ```bash
+   ollama pull gemma3:4b
+   ```
 
-```bash
-python rag.py --no-llm "What is my total leave available?"
-```
+3. Ask a question:
 
-`--no-llm` needs no install and no account. It answers by quoting the policy section that matches best. Add `--show-prompt` to see what was retrieved, with scores, and the prompt built from it.
+   ```bash
+   python rag.py "What is my total leave available?"
+   ```
 
-To have Claude read the retrieved sections and write a real answer, leave out `--no-llm`. API use is billed to your Claude Console account.
+Or run `python rag.py` alone (or use the Run button of your editor) and type your questions. The first answer is the slowest, because the model has to be loaded. A computer with 8 GB of memory or more is best.
+
+The output says who wrote the answer: the LLM, or the program. If Ollama isn't ready, it says what to do and quotes the policy instead.
+
+**Check important answers against the policy.** A model this small sometimes misreads a rule or mixes up numbers, even with the right section in front of it. The "Your balance" lines are calculated by the program, not by the LLM.
+
+### Other ways to run it
+
+| Command | Who writes the answer |
+|---|---|
+| `python rag.py "..."` | A free model on your computer (Ollama) |
+| `python rag.py --llm claude "..."` | Claude, which is more capable. Needs a paid account |
+| `python rag.py --no-llm "..."` | No LLM. Quotes the best matching section |
+
+Add `--show-prompt` to any of them to see what was retrieved, with scores, and the prompt built from it. To try another Ollama model, change `MODELS` in `rag.py`.
+
+For Claude, API use is billed to your Claude Console account. Set it up once:
 
 ```bash
 pip install -r requirements.txt
 ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
-python rag.py "What is my total leave available?"
 ```
 
-If Claude can't be reached, the program says why and quotes the policy instead.
-
-Run the tests with `python -m unittest`.
+Run the tests with `python -m unittest`. They don't need an LLM.
 
 ## Leave categories and pending days
 
@@ -66,6 +80,7 @@ You can also add more `.md` files to `docs/`. Each topic needs a heading that st
 1. **See retrieval fail.** Ask `"I had an accident, can I take leave?"`. Sick leave would fit, but the policy never uses the word "accident", so the program wrongly says there is no such category. Add `"accident": "sick"` to `SYNONYMS` and ask again.
 2. **See why weak matches matter.** Set `MIN_SCORE` and `MIN_SHARE_OF_BEST` to 0 and ask `"How many sick days do I get?"` with `--show-prompt`.
 3. **Add a missing topic.** Ask `"How many leaves will I get for marriage?"`. Then add a `## Marriage leave` section to the policy and ask again.
+4. **Take the facts away.** Ask the model directly with `ollama run gemma3:4b "How many sick days do I get at Example Company?"`. It has never seen the policy, so it can't know. Compare that with `rag.py`. This difference is what RAG is for.
 
 ## What a real system changes
 

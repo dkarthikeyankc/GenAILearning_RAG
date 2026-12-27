@@ -1,7 +1,10 @@
 """Run with: python -m unittest"""
 
+import io
+import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -92,6 +95,36 @@ class RagTest(unittest.TestCase):
         reply = not_covered(self.store, "What is the dress code?")
         self.assertIn("It never mentions: dress, code.", reply)
         self.assertNotIn("casual", reply)
+
+    def run_program(self, *arguments):
+        """Run rag.py like the command line does, and return what it prints."""
+        output = io.StringIO()
+        with patch.object(sys, "argv", ["rag.py", *arguments]), redirect_stdout(output):
+            rag.main()
+        return output.getvalue()
+
+    def test_llm_gets_the_balance_only_when_asked_for_it(self):
+        with patch.object(rag, "ask_ollama", return_value="LLM REPLY") as ask:
+            output = self.run_program("How many sick days are pending?")
+            pending_prompt = ask.call_args[0][0]
+            self.run_program("How many sick days do I get?")
+            yearly_prompt = ask.call_args[0][0]
+        self.assertIn("LLM REPLY", output)
+        self.assertIn("total of 12 days", pending_prompt)
+        self.assertRegex(pending_prompt, r"Sick leave: [\d.]+ days pending")
+        self.assertNotIn("days pending", yearly_prompt)
+
+    def test_policy_text_is_shown_when_ollama_is_not_running(self):
+        with patch.object(rag, "OLLAMA_URL", "http://localhost:9"):
+            output = self.run_program("How many sick days do I get?")
+        self.assertIn("Ollama is not running", output)
+        self.assertIn("total of 12 days", output)
+
+    def test_llm_is_not_asked_when_the_policy_has_no_answer(self):
+        with patch.object(rag, "ask_ollama") as ask:
+            output = self.run_program("How many leaves i will get for marriage?")
+        ask.assert_not_called()
+        self.assertIn("no such leave category", output)
 
     def test_prompt_contains_section_source_and_question(self):
         question = "How many sick days do I get?"

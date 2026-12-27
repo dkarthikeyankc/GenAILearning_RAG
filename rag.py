@@ -13,11 +13,13 @@ putting it into the prompt:
     5. AUGMENT   put those passages into the prompt
     6. GENERATE  ask the model to answer from them
 
-Steps 1 to 5 use only the Python standard library. Step 6 calls Claude.
+Steps 1 to 5 are plain Python. Step 6 uses an LLM: a free model that runs on your
+own computer with Ollama, or Claude. The README has the setup for both.
 
     python rag.py                                  asks you for questions
     python rag.py "How many sick days do I get?"   answers one question
-    python rag.py --no-llm "..."                   shows policy text, no Claude
+    python rag.py --llm claude "..."               uses Claude, not Ollama
+    python rag.py --no-llm "..."                   skips step 6: quotes the policy
     python rag.py --show-prompt "..."              also shows steps 4 and 5
 
 The documents are read again on every run, so when you edit the policy in
@@ -26,15 +28,19 @@ docs/, the next answer uses the new text.
 
 import argparse
 import csv
+import json
 import math
 import re
+import urllib.error
+import urllib.request
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
 DOCS_DIR = Path(__file__).parent / "docs"
 LEAVE_USED_FILE = Path(__file__).parent / "leave_used.csv"
-MODEL = "claude-opus-5-6"
+OLLAMA_URL = "http://localhost:11434"
+MODELS = {"ollama": "gemma3:4b", "claude": "claude-opus-5-6"}
 
 
 @dataclass
@@ -203,33 +209,93 @@ class VectorStore:
 
 
 # ------------------------------------------------------------- 5. AUGMENT
-SYSTEM_PROMPT = (
-    "You answer employees' questions about the company's leave policy. "
-    "Use only the policy sections in <context>, and name the section you used. "
-    "If they do not contain the answer, say so and suggest asking HR."
-)
+SYSTEM_PROMPT = """\
+You answer an employee's question about the company's leave policy.
+
+- Use only the facts in <context>. Never add rules, numbers or advice of your own.
+- Check who each kind of leave is for, and mention every limit that affects the
+  question, such as the most days in a row.
+- Answer in one to three short sentences.
+- End with the section you used, like this: (Section: Sick leave)
+- If <context> does not contain the answer, say "The policy does not say" and
+  suggest asking HR. Otherwise do not mention HR.
+"""
 
 
-def build_prompt(question: str, results: list[tuple[float, Chunk]]) -> str:
+def build_prompt(
+    question: str, results: list[tuple[float, Chunk]], balance: str = ""
+) -> str:
     passages = "\n\n".join(
         f"[source: {chunk.source}]\n{chunk.text}" for _, chunk in results
     )
+    if balance:
+        passages += f"\n\n[source: this employee's leave record]\n{balance}"
     return f"<context>\n{passages}\n</context>\n\nQuestion: {question}"
 
 
 # ------------------------------------------------------------ 6. GENERATE
-def generate(prompt: str) -> str:
-    # Imported here so that --no-llm works without the package installed.
-    import anthropic
+class LLMNotReady(Exception):
+    """The model can't be used. The message says what to do about it."""
 
-    client = anthropic.Anthropic()  # finds your credentials by itself
-    response = client.messages.create(
-        model=MODEL,
-        max_tokens=16000,
-        output_config={"effort": "low"},  # a simple lookup needs little thinking
-        system=SYSTEM_PROMPT,
-        messages=[{"role": "user", "content": prompt}],
+
+def generate(prompt: str, llm: str) -> str:
+    return ask_ollama(prompt) if llm == "ollama" else ask_claude(prompt)
+
+
+def ask_ollama(prompt: str) -> str:
+    """Ask a model that runs on this computer. Nothing is sent to the internet."""
+    model = MODELS["ollama"]
+    request = urllib.request.Request(
+        f"{OLLAMA_URL}/api/chat",
+        data=json.dumps({
+            "model": model,
+            "messages": [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": prompt},
+            ],
+            "stream": False,
+            "options": {"temperature": 0},  # facts, not creativity
+        }).encode(),
+        headers={"Content-Type": "application/json"},
     )
+    # Ollama is on this computer, so go to it directly and not through a proxy.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        # The first answer is the slowest, because the model has to be loaded.
+        with opener.open(request, timeout=600) as response:
+            return json.load(response)["message"]["content"].strip()
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            raise LLMNotReady(
+                f"The model is not downloaded yet. Run: ollama pull {model}"
+            ) from error
+        raise LLMNotReady(f"Ollama reported: {error.read().decode()}") from error
+    except TimeoutError as error:
+        raise LLMNotReady("The model took more than 10 minutes.") from error
+    except urllib.error.URLError as error:
+        raise LLMNotReady(
+            "Ollama is not running. Install it from https://ollama.com/download "
+            "or, if you have it, start the Ollama app."
+        ) from error
+
+
+def ask_claude(prompt: str) -> str:
+    try:
+        import anthropic
+    except ImportError as error:
+        raise LLMNotReady("Run: pip install -r requirements.txt") from error
+
+    try:
+        client = anthropic.Anthropic()  # finds your credentials by itself
+        response = client.messages.create(
+            model=MODELS["claude"],
+            max_tokens=16000,
+            output_config={"effort": "low"},  # a simple lookup needs little thinking
+            system=SYSTEM_PROMPT,
+            messages=[{"role": "user", "content": prompt}],
+        )
+    except (anthropic.AnthropicError, TypeError) as error:  # TypeError: no key found
+        raise LLMNotReady(f"Claude can't be used: {error}") from error
     if response.stop_reason == "refusal":
         return "The model declined to answer this question."
     return "".join(b.text for b in response.content if b.type == "text")
@@ -271,16 +337,32 @@ def pending_leave(store: VectorStore) -> dict[str, tuple[float, int]]:
     return pending
 
 
+def asks_for_balance(question: str) -> bool:
+    """Tell "how many are pending?" from "how many do I get per year?".
+
+    The LLM gets the balance only for the first kind. A small LLM mixes up the
+    yearly days and the pending days when it sees both without need.
+    """
+    words = {"available", "balance", "left", "pending", "remaining", "used"}
+    return bool(words & set(re.findall(r"[a-z]+", question.lower())))
+
+
 def describe_balance(store: VectorStore, section: str) -> str:
     """Say how many days are pending, if the section is about such a leave."""
     pending = pending_leave(store)
     if section != "Total leave per year":  # that section covers all the types
         pending = {name: days for name, days in pending.items() if name == section}
     lines = [
-        f"{name}: {left:g} of {total} days pending"
+        f"{name}: {left:g} days pending, {total - left:g} used"
         for name, (left, total) in pending.items()
     ]
-    return "\n\nYour balance:\n" + "\n".join(lines) if lines else ""
+    if len(pending) > 1:  # do the sum here, because small LLMs get sums wrong
+        left = sum(left for left, _ in pending.values())
+        total = sum(total for _, total in pending.values())
+        lines.append(
+            f"Sum of these leave types: {left:g} days pending, {total - left:g} used"
+        )
+    return "\n".join(lines)
 
 
 def not_covered(store: VectorStore, question: str) -> str:
@@ -324,34 +406,50 @@ def answer_from_policy(results: list[tuple[float, Chunk]]) -> str:
     return f"{best.text}\n\nQuoted from: {best.source}{see_also}"
 
 
-def answer(store: VectorStore, question: str, args: argparse.Namespace) -> str:
+def answer(store: VectorStore, question: str, args: argparse.Namespace) -> None:
+    """Print the answer, and say who wrote it: the LLM or this program."""
     results = store.search(question, args.top_k)
     if not results:
-        return not_covered(store, question)
+        # Nothing to give the LLM. Without facts it would only make things up.
+        reply = not_covered(store, question)
+        print(f"\n--- Answer from the program, no LLM ---\n{reply}")
+        return
 
     balance = describe_balance(store, heading(results[0][1]))
-    prompt = build_prompt(question, results)
+    prompt = build_prompt(
+        question, results, balance if asks_for_balance(question) else ""
+    )
     if args.show_prompt:
         print(f"\n--- Retrieved {len(results)} of {len(store.chunks)} sections ---")
         for score, chunk in results:
             print(f"{score:.2f}  {chunk.source}")
-        print(f"\n--- Prompt for the model ---\n{prompt}")
+        print(f"\n--- Prompt for the LLM ---\n{prompt}")
 
+    reply = answer_from_policy(results)
+    title = "Policy text, no LLM"
     if not args.no_llm:
+        print(f"\n(Asking {MODELS[args.llm]}. This can take a minute.)", flush=True)
         try:
-            return generate(prompt) + balance
-        except Exception as error:  # not installed, not signed in, offline, ...
-            print(f"\n(Claude is not available: {error})")
+            reply = generate(prompt, args.llm)
+            sources = ", ".join(chunk.source for _, chunk in results)
+            reply += f"\n\nThe LLM was given: {sources}"
+            title = f"Answer written by the LLM, {MODELS[args.llm]}"
+        except LLMNotReady as problem:
+            print(f"\n(No LLM answer. {problem})")
             print("(Showing the policy text instead. The README has the setup.)")
             args.no_llm = True  # don't try again for the next question
-    return answer_from_policy(results) + balance
+
+    if balance:
+        reply += f"\n\nYour balance:\n{balance}"
+    print(f"\n--- {title} ---\n{reply}")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Ask about the HR leave policy")
     parser.add_argument("question", nargs="?", help="leave out to be asked for it")
+    parser.add_argument("--llm", choices=MODELS, default="ollama", help="which LLM")
+    parser.add_argument("--no-llm", action="store_true", help="only quote the policy")
     parser.add_argument("--top-k", type=int, default=3, help="most sections to use")
-    parser.add_argument("--no-llm", action="store_true", help="don't use Claude")
     parser.add_argument(
         "--show-prompt", action="store_true", help="show what was retrieved and sent"
     )
@@ -359,12 +457,12 @@ def main() -> None:
     store = build_store()
 
     if args.question:
-        print(f"\n--- Answer ---\n{answer(store, args.question, args)}")
+        answer(store, args.question, args)
         return
 
     print("Ask about the leave policy. Press Enter on an empty line to stop.")
     while question := input("\nYour question: ").strip():
-        print(f"\n--- Answer ---\n{answer(store, question, args)}")
+        answer(store, question, args)
 
 
 if __name__ == "__main__":
