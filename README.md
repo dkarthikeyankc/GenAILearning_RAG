@@ -15,33 +15,50 @@ flowchart LR
 
 ## Run it
 
-You need Python 3.10 or later. Start without a model. This needs no install and no account, and it prints the policy sections found and the prompt they produce:
+You need Python 3.10 or later. Start it, then type your questions. This also works with the Run button of your editor.
 
 ```bash
-python rag.py --no-llm "How many days of annual leave do I get?"
+python rag.py --no-llm
 ```
 
-Then let Claude write the answer. API use is billed to your Claude Console account.
+You can also ask one question directly:
+
+```bash
+python rag.py --no-llm "What is my total leave available?"
+```
+
+`--no-llm` needs no install and no account. It answers by quoting the policy section that matches best. Add `--show-prompt` to see what was retrieved, with scores, and the prompt built from it.
+
+To have Claude read the retrieved sections and write a real answer, leave out `--no-llm`. API use is billed to your Claude Console account.
 
 ```bash
 pip install -r requirements.txt
 ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
-python rag.py "How many days of annual leave do I get?"
+python rag.py "What is my total leave available?"
 ```
+
+If Claude can't be reached, the program says why and quotes the policy instead.
 
 Run the tests with `python -m unittest`.
 
 ## Change the policy
 
-Edit `docs/hr_leave_policy.md` and ask again. The file is read on every run, so the next answer uses your new text. For example, change the sick leave from 12 days to 15 and ask `"How many sick days do I get?"`.
+Edit `docs/hr_leave_policy.md` and ask again. The file is read on every run, so the next answer uses your new text. For example, change the carry forward limit from 8 days to 10 and ask `"Can I carry forward unused leave?"`. If you change the number of annual, sick or casual days, or of public holidays, update "Total leave per year" too.
 
 You can also add more `.md` files to `docs/`. Each topic needs a heading that starts with `## `, because the program searches section by section. Text before the first `## ` heading is not searched. This repository is public, so don't commit a confidential policy to it.
 
+## How the search avoids irrelevant results
+
+- **Weak matches are dropped.** There is always a "top 3", even when only one section is relevant. See `MIN_SCORE` and `MIN_SHARE_OF_BEST`.
+- **Word forms are matched**, such as "cancel" and "cancelling". See `stem()`.
+- **Common synonyms are listed**, such as "vacation" for annual leave. See `SYNONYMS`.
+- **The policy has a section for the total.** A question like "What is my total leave?" needs facts from several sections, which is hard for retrieval. One summary section fixes that. Improving the documents often helps more than changing the code.
+
 ## Things to try
 
-1. **See retrieval fail.** Ask `"How much vacation do I get?"`. The policy says "annual leave", and this simple embedding only matches exact words, so nothing is found. `"My father died, how many days can I take?"` misses the bereavement section for the same reason. Neural embedding models exist to solve this.
-2. **Change how much is retrieved.** Compare `--top-k 1` with `--top-k 5`. Too few sections can miss the answer, and too many add noise and cost.
-3. **Ask something the policy doesn't cover**, such as `"Can I bring my dog to work?"`. The system prompt tells the model to say so and suggest asking HR. Remove that line and compare.
+1. **See retrieval fail.** Ask `"My grandmother passed away"`. The word "passed" is not in `SYNONYMS`, and "away" appears under sick leave, so you get the wrong section. Add `"passed": "bereavement"` and ask again. Neural embedding models match by meaning and need no such list.
+2. **See why weak matches matter.** Set `MIN_SCORE` and `MIN_SHARE_OF_BEST` to 0 and ask `"How many sick days do I get?"` with `--show-prompt`.
+3. **Ask something the policy doesn't cover.** `"What is the dress code?"` finds nothing. `"What is the salary for engineers?"` finds unpaid leave, because that section mentions salary. With Claude, the system prompt tells it to say when the sections don't contain the answer.
 
 ## What a real system changes
 

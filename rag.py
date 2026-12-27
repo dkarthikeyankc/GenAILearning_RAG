@@ -15,8 +15,10 @@ putting it into the prompt:
 
 Steps 1 to 5 use only the Python standard library. Step 6 calls Claude.
 
-    python rag.py "How many days of annual leave do I get?"
-    python rag.py --no-llm "How many days of annual leave do I get?"
+    python rag.py                                  asks you for questions
+    python rag.py "How many sick days do I get?"   answers one question
+    python rag.py --no-llm "..."                   shows policy text, no Claude
+    python rag.py --show-prompt "..."              also shows steps 4 and 5
 
 The documents are read again on every run, so when you edit the policy in
 docs/, the next answer uses the new text.
@@ -68,16 +70,50 @@ def chunk_document(source: str, text: str) -> list[Chunk]:
 
 # --------------------------------------------------------------- 3. EMBED
 STOP_WORDS = set(
-    "a an and any are as at be by can do does for from get how i in is it its "
-    "long many me much my of on or our per should that the their to we what "
-    "when which who will with you your".split()
+    "a about am an and any are as at be been by can could did do does for from "
+    "get give given had has have how i if in is it its long many me much must "
+    "my of on or our per should so tell that the their them there they this to "
+    "us was we were what when where which who will with would you your".split()
 )
+
+# Words employees use, and the word the policy uses for the same thing.
+# A neural embedding model learns such links by itself. Here we list them.
+SYNONYMS = {
+    "vacation": "annual",
+    "pto": "annual",
+    "ill": "sick",
+    "illness": "sick",
+    "unwell": "sick",
+    "doctor": "medical",
+    "died": "bereavement",
+    "death": "bereavement",
+    "funeral": "bereavement",
+    "pregnant": "maternity",
+    "mother": "maternity",
+    "father": "paternity",
+    "dad": "paternity",
+    "overall": "total",
+    "entitlement": "total",
+    "encash": "encashment",
+    "baby": "birth",
+}
+
+
+def stem(word: str) -> str:
+    """Cut common endings, so that "cancel" and "cancelling" become equal."""
+    for ending in ("ing", "ed", "es", "s", "e"):
+        if word.endswith(ending) and len(word) - len(ending) >= 3:
+            word = word.removesuffix(ending)
+            break
+    if len(word) > 3 and word[-1] == word[-2]:
+        word = word[:-1]  # cancell -> cancel
+    return word[:-1] + "i" if word.endswith("y") else word  # carry, carri(ed)
 
 
 def tokenize(text: str) -> list[str]:
-    """Lowercase the text, split it into words, and drop very common ones."""
+    """Lowercase the text and split it into words that are easy to compare."""
     words = re.findall(r"[a-z0-9]+", text.lower())
-    return [w for w in words if w not in STOP_WORDS]
+    return [stem(SYNONYMS.get(w, w)) for w in words if w not in STOP_WORDS]
 
 
 class TfidfEmbedder:
@@ -86,8 +122,8 @@ class TfidfEmbedder:
     A word scores high when it is frequent in this text (TF, term frequency)
     and rare across all chunks (IDF, inverse document frequency).
 
-    TF-IDF only matches exact words: it does not know that "vacation" means
-    "annual leave". Real systems use a neural embedding model, which does. To
+    TF-IDF only matches words, not meaning: without the SYNONYMS list above it
+    would not know that "vacation" is annual leave. Real systems use a neural embedding model, which does. To
     upgrade, write another class with the same embed() method.
     """
 
@@ -111,6 +147,10 @@ def similarity(a: list[float], b: list[float]) -> float:
 
 
 # ------------------------------------------------------------ 4. RETRIEVE
+MIN_SCORE = 0.15  # below this, a match is probably a coincidence
+MIN_SHARE_OF_BEST = 0.5  # keep sections at least half as good as the best one
+
+
 class VectorStore:
     """Keeps chunks with their vectors, and searches them.
 
@@ -119,18 +159,25 @@ class VectorStore:
 
     def __init__(self, chunks: list[Chunk]):
         self.chunks = chunks
-        self.embedder = TfidfEmbedder([c.text for c in chunks])
-        self.vectors = [self.embedder.embed(c.text) for c in chunks]
+        # Repeat the heading, so that its words count more than body text.
+        texts = [f"{c.text.splitlines()[0]}\n{c.text}" for c in chunks]
+        self.embedder = TfidfEmbedder(texts)
+        self.vectors = [self.embedder.embed(text) for text in texts]
 
     def search(self, question: str, top_k: int = 3) -> list[tuple[float, Chunk]]:
-        """Return up to top_k (score, chunk) pairs, best first."""
+        """Return up to top_k (score, chunk) pairs, best first.
+
+        There is always a "top 3", even when only one section is relevant. So
+        we also drop the weak matches, which would only distract.
+        """
         question_vector = self.embedder.embed(question)
         scored = [
             (similarity(question_vector, vector), chunk)
             for vector, chunk in zip(self.vectors, self.chunks)
         ]
         scored.sort(key=lambda pair: pair[0], reverse=True)
-        return [(score, chunk) for score, chunk in scored[:top_k] if score > 0]
+        cutoff = max(MIN_SCORE, scored[0][0] * MIN_SHARE_OF_BEST)
+        return [(score, chunk) for score, chunk in scored[:top_k] if score >= cutoff]
 
 
 # ------------------------------------------------------------- 5. AUGMENT
@@ -178,27 +225,57 @@ def build_store(folder: Path = DOCS_DIR) -> VectorStore:
     return VectorStore(chunks)
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Ask about the HR leave policy")
-    parser.add_argument("question")
-    parser.add_argument("--top-k", type=int, default=3, help="sections to retrieve")
-    parser.add_argument(
-        "--no-llm", action="store_true", help="stop after building the prompt"
-    )
-    args = parser.parse_args()
+NOT_FOUND = "I found nothing about this in the leave policy. Please ask HR."
 
-    store = build_store()
-    results = store.search(args.question, args.top_k)
 
-    print(f"--- Retrieved {len(results)} of {len(store.chunks)} sections ---")
-    for score, chunk in results:
-        print(f"{score:.2f}  {chunk.source}")
+def answer_from_policy(results: list[tuple[float, Chunk]]) -> str:
+    """Answer without a model: quote the section that matches best."""
+    _, best = results[0]
+    others = [chunk.source for _, chunk in results[1:]]
+    see_also = f"\n\nSee also: {', '.join(others)}" if others else ""
+    return f"{best.text}\n\nSource: {best.source}{see_also}"
 
-    prompt = build_prompt(args.question, results)
-    print(f"\n--- Prompt sent to the model ---\n{prompt}")
+
+def answer(store: VectorStore, question: str, args: argparse.Namespace) -> str:
+    results = store.search(question, args.top_k)
+    if not results:
+        return NOT_FOUND
+
+    prompt = build_prompt(question, results)
+    if args.show_prompt:
+        print(f"\n--- Retrieved {len(results)} of {len(store.chunks)} sections ---")
+        for score, chunk in results:
+            print(f"{score:.2f}  {chunk.source}")
+        print(f"\n--- Prompt for the model ---\n{prompt}")
 
     if not args.no_llm:
-        print(f"\n--- Answer ---\n{generate(prompt)}")
+        try:
+            return generate(prompt)
+        except Exception as error:  # not installed, not signed in, offline, ...
+            print(f"\n(Claude is not available: {error})")
+            print("(Showing the policy text instead. The README has the setup.)")
+            args.no_llm = True  # don't try again for the next question
+    return answer_from_policy(results)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Ask about the HR leave policy")
+    parser.add_argument("question", nargs="?", help="leave out to be asked for it")
+    parser.add_argument("--top-k", type=int, default=3, help="most sections to use")
+    parser.add_argument("--no-llm", action="store_true", help="don't use Claude")
+    parser.add_argument(
+        "--show-prompt", action="store_true", help="show what was retrieved and sent"
+    )
+    args = parser.parse_args()
+    store = build_store()
+
+    if args.question:
+        print(f"\n--- Answer ---\n{answer(store, args.question, args)}")
+        return
+
+    print("Ask about the leave policy. Press Enter on an empty line to stop.")
+    while question := input("\nYour question: ").strip():
+        print(f"\n--- Answer ---\n{answer(store, question, args)}")
 
 
 if __name__ == "__main__":

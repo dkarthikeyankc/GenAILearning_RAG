@@ -6,6 +6,10 @@
 
 This policy applies to all full-time employees of Example Company. Part-time employees get the same types of leave in proportion to their working hours. Contractors are not covered. The leave year runs from 1 January to 31 December.
 
+## Total leave per year
+
+Full-time employees get 38 days of paid leave in total per year: 20 days of annual leave, 12 days of sick leave and 6 days of casual leave. The 10 public holidays are extra. The HR portal shows your own balance, which is how many days you still have available.
+
 ## Annual leave
 
 Full-time employees get 20 days of paid annual leave per year. It is added to your balance at the end of each month, at 1.67 days per month. Employees who join during the year get a share based on their joining date.

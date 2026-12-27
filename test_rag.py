@@ -19,7 +19,11 @@ class RagTest(unittest.TestCase):
 
     def test_best_section_answers_the_question(self):
         cases = {
-            "How many days of annual leave do I get?": "20 days",
+            "What is my total leave available?": "38 days",
+            "How many days of annual leave do I get?": "Annual leave\n",
+            "How much vacation do I get?": "Annual leave\n",
+            "My father died, how many days can I take?": "Bereavement leave\n",
+            "Can I cancel my leave?": "Cancelling leave\n",
             "How many sick days do I get?": "12 days",
             "Do I need a medical certificate?": "more than 2 working days",
             "Can I carry forward unused leave?": "up to 8",
@@ -44,6 +48,10 @@ class RagTest(unittest.TestCase):
         scores = [score for score, _ in self.store.search("annual leave", top_k=2)]
         self.assertEqual(len(scores), 2)
         self.assertGreaterEqual(scores[0], scores[1])
+
+    def test_weak_matches_are_dropped(self):
+        results = self.store.search("How many sick days do I get?")
+        self.assertEqual([c.source for _, c in results], ["hr_leave_policy.md > Sick leave"])
 
     def test_unknown_words_retrieve_nothing(self):
         self.assertEqual(self.store.search("quantum physics"), [])
