@@ -1,4 +1,6 @@
-"""A small RAG (retrieval-augmented generation) program, written to be read.
+"""An HR leave policy assistant: a small RAG program, written to be read.
+
+RAG stands for retrieval-augmented generation.
 
 A language model only knows what it was trained on. It has never seen your
 private documents. RAG fixes that by looking up the relevant text first and
@@ -13,8 +15,11 @@ putting it into the prompt:
 
 Steps 1 to 5 use only the Python standard library. Step 6 calls Claude.
 
-    python rag.py "How many vacation days do I get?"
-    python rag.py --no-llm "How many vacation days do I get?"
+    python rag.py "How many days of annual leave do I get?"
+    python rag.py --no-llm "How many days of annual leave do I get?"
+
+The documents are read again on every run, so when you edit the policy in
+docs/, the next answer uses the new text.
 """
 
 import argparse
@@ -30,7 +35,7 @@ MODEL = "claude-opus-5-6"
 
 @dataclass
 class Chunk:
-    source: str  # the file it came from, so that answers can cite it
+    source: str  # the file and section it came from, so that answers can cite it
     text: str
 
 
@@ -45,16 +50,20 @@ def load_documents(folder: Path) -> dict[str, str]:
 
 # --------------------------------------------------------------- 2. CHUNK
 def chunk_document(source: str, text: str) -> list[Chunk]:
-    """Make one chunk per paragraph, with the document title in front.
+    """Make one chunk per "## " section of the document.
 
-    Small chunks keep the search precise. The title gives each chunk context
-    that it would lose when it is cut out of its document.
+    Small chunks keep the search precise, and a section is a natural unit: it
+    covers one topic. The heading stays in the chunk, because it often holds
+    the very words people search for.
     """
-    paragraphs = [p.strip() for p in text.split("\n\n") if p.strip()]
-    title = ""
-    if paragraphs and paragraphs[0].startswith("# "):
-        title = paragraphs.pop(0).removeprefix("# ")
-    return [Chunk(source, f"{title}\n{p}".strip()) for p in paragraphs]
+    chunks = []
+    # parts[0] is what comes before the first section: the title and a note.
+    parts = re.split(r"^## ", text, flags=re.MULTILINE)
+    for section in parts[1:]:
+        heading, _, body = section.partition("\n")
+        heading = heading.strip()
+        chunks.append(Chunk(f"{source} > {heading}", f"{heading}\n{body.strip()}"))
+    return chunks
 
 
 # --------------------------------------------------------------- 3. EMBED
@@ -77,8 +86,8 @@ class TfidfEmbedder:
     A word scores high when it is frequent in this text (TF, term frequency)
     and rare across all chunks (IDF, inverse document frequency).
 
-    TF-IDF only matches exact words: it does not know that "holiday" means
-    "vacation". Real systems use a neural embedding model, which does. To
+    TF-IDF only matches exact words: it does not know that "vacation" means
+    "annual leave". Real systems use a neural embedding model, which does. To
     upgrade, write another class with the same embed() method.
     """
 
@@ -126,9 +135,9 @@ class VectorStore:
 
 # ------------------------------------------------------------- 5. AUGMENT
 SYSTEM_PROMPT = (
-    "Answer the question using only the passages in <context>. "
-    "Name the source file you used. "
-    "If the passages do not contain the answer, say that you don't know."
+    "You answer employees' questions about the company's leave policy. "
+    "Use only the policy sections in <context>, and name the section you used. "
+    "If they do not contain the answer, say so and suggest asking HR."
 )
 
 
@@ -165,14 +174,14 @@ def build_store(folder: Path = DOCS_DIR) -> VectorStore:
         for chunk in chunk_document(source, text)
     ]
     if not chunks:
-        raise SystemExit(f"No .md documents found in {folder}")
+        raise SystemExit(f"No .md documents with '## ' sections found in {folder}")
     return VectorStore(chunks)
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Ask questions about docs/")
+    parser = argparse.ArgumentParser(description="Ask about the HR leave policy")
     parser.add_argument("question")
-    parser.add_argument("--top-k", type=int, default=3, help="passages to retrieve")
+    parser.add_argument("--top-k", type=int, default=3, help="sections to retrieve")
     parser.add_argument(
         "--no-llm", action="store_true", help="stop after building the prompt"
     )
@@ -181,9 +190,9 @@ def main() -> None:
     store = build_store()
     results = store.search(args.question, args.top_k)
 
-    print(f"--- Retrieved {len(results)} of {len(store.chunks)} chunks ---")
+    print(f"--- Retrieved {len(results)} of {len(store.chunks)} sections ---")
     for score, chunk in results:
-        print(f"{score:.2f}  {chunk.source}: {chunk.text.splitlines()[-1][:70]}...")
+        print(f"{score:.2f}  {chunk.source}")
 
     prompt = build_prompt(args.question, results)
     print(f"\n--- Prompt sent to the model ---\n{prompt}")

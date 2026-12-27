@@ -1,6 +1,8 @@
 """Run with: python -m unittest"""
 
+import tempfile
 import unittest
+from pathlib import Path
 
 from rag import build_prompt, build_store, chunk_document
 
@@ -9,35 +11,47 @@ class RagTest(unittest.TestCase):
     def setUp(self):
         self.store = build_store()
 
-    def test_chunks_keep_title_and_source(self):
-        chunks = chunk_document("a.md", "# Title\n\nFirst.\n\nSecond.")
-        self.assertEqual([c.text for c in chunks], ["Title\nFirst.", "Title\nSecond."])
-        self.assertEqual(chunks[0].source, "a.md")
+    def test_one_chunk_per_section_with_its_heading(self):
+        text = "# Title\n\nIntro.\n\n## One\n\nFirst.\n\n## Two\n\nSecond.\n"
+        chunks = chunk_document("a.md", text)
+        self.assertEqual([c.text for c in chunks], ["One\nFirst.", "Two\nSecond."])
+        self.assertEqual(chunks[0].source, "a.md > One")
 
-    def test_best_chunk_answers_the_question(self):
+    def test_best_section_answers_the_question(self):
         cases = {
-            "How many vacation days do I get each year?": "24 days",
-            "What temperature for green tea?": "80 degrees",
-            "Are shipping fees refunded?": "Shipping fees",
-            "When do I need a doctor's note?": "doctor's note",
+            "How many days of annual leave do I get?": "20 days",
+            "How many sick days do I get?": "12 days",
+            "Do I need a medical certificate?": "more than 2 working days",
+            "Can I carry forward unused leave?": "up to 8",
+            "How long is maternity leave?": "26 weeks",
+            "Who approves unpaid leave?": "your manager and HR",
+            "What if my manager does not reply to my request?": "contact HR",
         }
         for question, expected in cases.items():
             with self.subTest(question):
                 _, best = self.store.search(question)[0]
                 self.assertIn(expected, best.text)
 
+    def test_edited_policy_changes_the_result(self):
+        with tempfile.TemporaryDirectory() as folder:
+            policy = Path(folder) / "policy.md"
+            for days in ("12 days", "15 days"):
+                policy.write_text(f"## Sick leave\n\nYou get {days}.\n", encoding="utf-8")
+                _, best = build_store(Path(folder)).search("sick leave")[0]
+                self.assertIn(days, best.text)
+
     def test_scores_are_sorted_and_limited(self):
-        scores = [score for score, _ in self.store.search("green tea", top_k=2)]
+        scores = [score for score, _ in self.store.search("annual leave", top_k=2)]
         self.assertEqual(len(scores), 2)
         self.assertGreaterEqual(scores[0], scores[1])
 
     def test_unknown_words_retrieve_nothing(self):
         self.assertEqual(self.store.search("quantum physics"), [])
 
-    def test_prompt_contains_passage_source_and_question(self):
-        question = "What temperature for green tea?"
+    def test_prompt_contains_section_source_and_question(self):
+        question = "How many sick days do I get?"
         prompt = build_prompt(question, self.store.search(question))
-        for part in ("80 degrees", "brewing_guide.md", question):
+        for part in ("12 days", "hr_leave_policy.md > Sick leave", question):
             self.assertIn(part, prompt)
 
 
